@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>다산교회 소그룹출석</title>
+<meta name="description" content="출석방을 만들어 QR이나 이름으로 출석하고, 개역한글 성경과 찬송가, 교회 유튜브를 봅니다.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b8fc0">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="소그룹출석">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<section id="att"></section>
+<section id="bible" hidden></section>
+<section id="hymn" hidden></section>
+<section id="tube" hidden></section>
+<nav id="nav">
+  <button data-tab="att" aria-current="page">출석</button>
+  <button data-tab="bible">성경</button>
+  <button data-tab="hymn">찬송가</button>
+  <button data-tab="tube">유튜브</button>
+</nav>
+<div id="toast" role="status" hidden></div>
+<noscript>이 앱을 쓰려면 자바스크립트를 켜 주세요.</noscript>
+<script src="lib/qrcode.js"></script>
+<script src="rooms.js"></script>
+<script src="export.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
