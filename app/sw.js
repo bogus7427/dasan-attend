@@ -1,5 +1,5 @@
 /* 인터넷이 없어도 열리게: 앱 파일은 폰에 두고, 인터넷이 되면 새 것으로 바꿈 */
-const NAME = 'dasan-att-1';
+const NAME = 'dasan-att-2';
 const FILES = ['index.html', 'app.css', 'rooms.js', 'export.js', 'app.js', 'lib/qrcode.js', 'lib/jsQR.js', 'fonts/bhs.woff2', 'fonts/jua.woff2', 'icons/180.png', 'icons/192.png', 'icons/512.png', 'manifest.webmanifest', 'data/books.txt', 'data/hymns.txt', 'data/bible.txt'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('dasan-att-') && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));

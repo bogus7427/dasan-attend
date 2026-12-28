@@ -51,6 +51,12 @@ h2.t{font-size:22px;margin-top:26px}
 .tip{background:var(--wash);border-radius:12px;padding:14px 16px;margin-bottom:14px}
 .tip b{display:block;font-weight:400;font-size:20px;margin-bottom:4px}.tip ol{margin:6px 0 0;padding-left:1.3em;line-height:1.6;font-size:17px}.tip .b{margin-top:10px}
 
+/* 첫 화면의 출석 단추 */
+.press{display:grid;place-items:center;width:min(62vw,250px);aspect-ratio:1;margin:18px auto 14px!important;border:0;border-radius:50%;background:#fff;color:var(--red);font:400 clamp(52px,17vw,68px)/1 dasan-head,sans-serif;box-shadow:inset 0 0 0 11px var(--red),inset 0 0 0 20px #fff,inset 0 0 0 24px var(--red),0 8px 22px rgba(22,56,79,.18)}
+.press:active{transform:scale(.96)}
+.under{text-align:center;font-size:19px;margin-bottom:18px!important}
+.small{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px;margin-top:26px!important}.small button{border:0;background:none;color:var(--deep);font-size:17px;min-height:48px;padding:0 6px;text-decoration:underline;text-underline-offset:4px}
+
 /* 방 */
 .tools{flex:none;padding:12px 12px 10px;width:100%}
 .tools form{display:flex;gap:8px;margin-bottom:9px}.tools form .b{width:auto;flex:none;padding-inline:20px}

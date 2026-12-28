@@ -23,6 +23,14 @@ create table if not exists public.attendance_days (
   primary key (room, date)
 );
 
+alter table public.attendance_rooms
+  add column if not exists listed boolean not null default false, -- 비밀번호를 정해 다른 분도 함께 체크하는 방
+  add column if not exists lat real,                               -- '출석 받기'를 누른 자리. 한 시간 뒤 지움
+  add column if not exists lon real,
+  add column if not exists acc real,
+  add column if not exists near_key text,
+  add column if not exists near_until timestamptz;
+
 -- 이름이 들어 있으므로 아무도 직접 읽거나 쓰지 못함 (맨 아래 attend 함수만 가능)
 alter table public.attendance_rooms enable row level security;
 alter table public.attendance_days enable row level security;
@@ -95,17 +103,24 @@ begin
 end $$;
 
 -- 앱이 부르는 단 하나의 문. 비밀번호와 QR 암호를 여기서 확인함
---  list 방 이름 목록(누구나) / create 방 만들기 / enter 비밀번호로 들어가기 / sync 연동 / check QR 출석 / owner 만든 사람만: 이름·비밀번호 바꾸기, 방 삭제
+--  list 함께 체크하는 방 이름 목록 / near 가까이에서 출석 받는 방 / open·close 출석 받기 시작·끝 / create 방 만들기 / enter 비밀번호로 들어가기 / sync 연동 / check QR 출석 / owner 만든 사람만: 이름·비밀번호 바꾸기, 방 삭제
 create or replace function public.attend(b jsonb)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare
   what text := b ->> 'do'; rid text := coalesce(b ->> 'id', ''); pw text := coalesce(b ->> 'pass', '');
   now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
-  r attendance_rooms; nm text; recent boolean; t bigint; d date;
+  r attendance_rooms; nm text; recent boolean; t bigint; d date; la float8; lo float8; ac float8;
 begin
   if pg_column_size(b) > 1000000 then return jsonb_build_object('error', '한 번에 보내기에 너무 많습니다.', 'code', 413); end if;
   if what = 'list' then
-    return jsonb_build_object('ok', true, 'rooms', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name), '[]') from attendance_rooms));
+    return jsonb_build_object('ok', true, 'rooms', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name), '[]') from attendance_rooms where listed));
+  end if;
+  if what = 'near' then -- 찾는 분의 위치는 거리만 재고 저장하지 않음
+    update attendance_rooms set lat = null, lon = null, acc = null, near_key = null, near_until = null where near_until < now();
+    la := (b ->> 'lat')::float8; lo := (b ->> 'lon')::float8; ac := least(greatest(coalesce((b ->> 'acc')::float8, 0), 0), 150);
+    return jsonb_build_object('ok', true, 'rooms', (select coalesce(jsonb_agg(jsonb_build_object('id', q.id, 'name', q.name, 'k', q.near_key) order by q.m), '[]') from (
+      select x.id, x.name, x.near_key, 12742000 * asin(least(1, sqrt(power(sin(radians(x.lat - la) / 2), 2) + cos(radians(la)) * cos(radians(x.lat)) * power(sin(radians(x.lon - lo) / 2), 2)))) m, x.acc
+      from attendance_rooms x where x.near_key is not null order by m limit 5) q where q.m <= 150 + ac + least(coalesce(q.acc, 0), 150)));
   end if;
   if rid !~ '^[A-Z0-9]{8,16}$' then return jsonb_build_object('error', '잘못된 요청입니다.', 'code', 400); end if;
   select * into r from attendance_rooms where id = rid;
@@ -117,9 +132,9 @@ begin
     if char_length(pw) not between 4 and 60 then return jsonb_build_object('error', '비밀번호는 네 글자 이상이어야 합니다.', 'code', 400); end if;
     if coalesce(b ->> 'qr', '') !~ '^[A-Z0-9]{8,40}$' or char_length(coalesce(b ->> 'owner', '')) < 16 then return jsonb_build_object('error', '잘못된 요청입니다.', 'code', 400); end if;
     if r.no is null then
-      if exists (select 1 from attendance_rooms where name = nm) then return jsonb_build_object('error', '같은 이름의 방이 이미 있습니다. 다른 이름을 적어 주세요.', 'code', 409); end if;
+      if coalesce((b ->> 'listed')::boolean, false) and exists (select 1 from attendance_rooms where name = nm and listed) then return jsonb_build_object('error', '같은 이름의 방이 이미 있습니다. 다른 이름을 적어 주세요.', 'code', 409); end if;
       if (select count(*) from attendance_rooms) >= 1000 then return jsonb_build_object('error', '방이 너무 많아 더 만들 수 없습니다.', 'code', 409); end if;
-      insert into attendance_rooms (id, name, pass, qr, owner) values (rid, nm, crypt(pw, gen_salt('bf', 8)), b ->> 'qr', encode(digest(b ->> 'owner', 'sha256'), 'base64')) returning * into r;
+      insert into attendance_rooms (id, name, pass, qr, owner, listed) values (rid, nm, crypt(pw, gen_salt('bf', 8)), b ->> 'qr', encode(digest(b ->> 'owner', 'sha256'), 'base64'), coalesce((b ->> 'listed')::boolean, false)) returning * into r;
     elsif r.owner <> encode(digest(b ->> 'owner', 'sha256'), 'base64') then return jsonb_build_object('error', '방을 만들지 못했습니다. 다시 해 주세요.', 'code', 409);
     end if;
     return jsonb_build_object('ok', true, 'token', encode(digest(r.id || r.pass, 'sha256'), 'base64'), 'name', r.name);
@@ -128,6 +143,7 @@ begin
   if r.no is null then return jsonb_build_object('error', '없어진 방입니다.', 'code', 404); end if;
 
   if what = 'enter' then -- 비밀번호를 10번 틀리면 5분 동안 막음
+    if not r.listed then return jsonb_build_object('error', '만든 분만 쓰는 방입니다.', 'code', 403); end if;
     select * into r from attendance_rooms where no = r.no for update;
     recent := coalesce(r.fail_at > now() - interval '5 minutes', false);
     if recent and r.fails >= 10 then return jsonb_build_object('error', '비밀번호를 여러 번 틀렸습니다. 5분 뒤에 다시 해 주세요.', 'code', 429); end if;
@@ -143,8 +159,18 @@ begin
     return jsonb_build_object('ok', true, 'name', r.name) || attendance_sync(r.no, least(greatest(coalesce((b ->> 'since')::numeric, 0), 0), 2000000000)::int, coalesce(b -> 'members', '[]'), coalesce(b -> 'marks', '[]'));
   end if;
 
+  if what in ('open', 'close') then
+    if coalesce(b ->> 'token', '') <> encode(digest(r.id || r.pass, 'sha256'), 'base64') then return jsonb_build_object('error', '비밀번호가 바뀌었습니다.', 'code', 401); end if;
+    if what = 'close' then update attendance_rooms set lat = null, lon = null, acc = null, near_key = null, near_until = null where no = r.no; return jsonb_build_object('ok', true); end if;
+    la := (b ->> 'lat')::float8; lo := (b ->> 'lon')::float8;
+    if la is null or lo is null or abs(la) > 90 or abs(lo) > 180 then return jsonb_build_object('error', '위치를 알 수 없습니다.', 'code', 400); end if;
+    update attendance_rooms set lat = la, lon = lo, acc = least(greatest(coalesce((b ->> 'acc')::float8, 0), 0), 100000), near_until = now() + interval '1 hour',
+      near_key = case when near_until > now() then near_key else upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)) end where no = r.no;
+    return jsonb_build_object('ok', true);
+  end if;
+
   if what = 'check' then
-    if coalesce(b ->> 'k', '') <> r.qr then return jsonb_build_object('error', '지금 쓰는 출석 QR이 아닙니다.', 'code', 403); end if;
+    if coalesce(b ->> 'k', '') <> r.qr and not coalesce(b ->> 'k' = r.near_key and r.near_until > now(), false) then return jsonb_build_object('error', '지금 쓰는 출석 QR이 아닙니다.', 'code', 403); end if;
     nm := btrim(left(nm, 30));
     if nm = '' then return jsonb_build_object('error', '이름을 적어 주세요.', 'code', 400); end if;
     t := coalesce((b ->> 'at')::numeric, 0)::bigint; -- 인터넷이 없어 나중에 보낸 출석은 찍은 시각(최근 7일) 날짜로 저장
@@ -163,7 +189,8 @@ begin
     end if;
     if b ? 'pass' then
       if char_length(pw) not between 4 and 60 then return jsonb_build_object('error', '비밀번호는 네 글자 이상이어야 합니다.', 'code', 400); end if;
-      update attendance_rooms set pass = crypt(pw, gen_salt('bf', 8)), fails = 0 where no = r.no returning * into r;
+      if exists (select 1 from attendance_rooms where name = r.name and listed and no <> r.no) then return jsonb_build_object('error', '같은 이름의 방이 이미 있습니다. 방 이름을 먼저 바꿔 주세요.', 'code', 409); end if;
+      update attendance_rooms set pass = crypt(pw, gen_salt('bf', 8)), fails = 0, listed = true where no = r.no returning * into r;
     end if;
     return jsonb_build_object('ok', true, 'name', r.name, 'token', encode(digest(r.id || r.pass, 'sha256'), 'base64'));
   end if;

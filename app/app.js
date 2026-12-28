@@ -56,7 +56,8 @@ function state(r) {
   if (r.gone) return '만든 분이 없앤 방입니다';
   if (!r.shared) return '이 폰에만 저장';
   if (Rooms.locked(r)) return '비밀번호가 바뀌었습니다. 다시 넣어 주세요';
-  if (r.offline) return claude ? '미리 보기' : Rooms.closed ? '이 폰에 저장됨 · 아직 연동 전' : '인터넷이 되면 저절로 연동합니다';
+  if (claude) return '미리 보기';
+  if (r.offline) return Rooms.closed ? '이 폰에 저장됨 · 아직 연동 전' : '인터넷이 되면 저절로 연동합니다';
   return !r.token || r.dm.size || r.dk.size ? '연동하는 중' : '연동됨';
 }
 function card(name, right, under, onclick) { return el('button.card', { type: 'button', onclick }, el('div', null, el('b', null, name), el('small', null, under)), el('span', null, right)); }
@@ -68,18 +69,46 @@ function installTip() {
 function home() {
   const list = el('div');
   show(null, () => {
-    const t = today(), mine = Rooms.mine(), others = Rooms.open.filter(o => !Rooms.all.has(o.id));
+    const t = today(), mine = Rooms.mine();
     list.replaceChildren(...[
-      mine.length && el('h2.t', null, '내 출석방'), ...mine.map(r => card(r.name, `오늘 ${Rooms.count(r, t)}/${Rooms.list(r).length}명`, state(r), () => openRoom(r))),
-      others.length && el('h2.t', null, '다른 출석방'), ...others.map(o => card(o.name, '들어가기', '비밀번호가 필요합니다', () => enter(o.id, o.name))),
-      Rooms.closed && el('p.s', { style: 'margin-top:18px' }, claude ? '여기는 미리 써 보는 화면입니다. 여기서 만든 방은 연동되지 않고, 실제 앱으로 옮겨지지 않습니다.' : '아직 인터넷 연동을 열기 전입니다. 지금은 이 폰에 저장되고, 연동을 열면 저절로 이어집니다.'),
-      !mine.length && !others.length && el('p.empty', null, '아직 출석방이 없습니다.\n‘출석방 만들기’를 눌러 명단을 넣어 보세요.'),
+      mine.length && el('h2.t', null, '내가 출석 받는 방'), ...mine.map(r => card(r.name, `오늘 ${Rooms.count(r, t)}/${Rooms.list(r).length}명`, state(r), () => openRoom(r))),
+      claude && el('p.s', { style: 'margin-top:18px' }, '여기는 미리 써 보는 화면입니다. 여기서 만든 방은 연동되지 않고, 실제 앱으로 옮겨지지 않습니다.'),
     ].filter(Boolean));
-  }, bar('소그룹 출석', false, '내 이름', () => myName()), el('div.scroll', null, installTip(), btn('QR 찍고 출석', '.b', scan), btn('출석방 만들기', '.b.w', make), list));
+  }, bar('소그룹 출석', false, '내 이름', () => myName()), el('div.scroll', null, installTip(), el('button.press', { type: 'button', onclick: press }, '출석'), el('p.under', null, '같은 자리에서 누르면 바로 출석됩니다.'), btn('QR 찍기', '.b.w', scan), list,
+    el('div.small', null, btn('출석방 만들기', '', make), btn('다른 분 방 함께 체크하기', '', others))));
+}
+/** 비밀번호를 정해 둔 방을 다른 폰에서 함께 체크할 때 */
+function others() {
+  const list = el('div');
+  show(home, () => {
+    const l = Rooms.open.filter(o => !Rooms.all.has(o.id));
+    list.replaceChildren(...(l.length ? l.map(o => card(o.name, '들어가기', '비밀번호가 필요합니다', () => enter(o.id, o.name))) : [el('p.empty', null, '함께 체크할 수 있는 방이 없습니다.\n방을 만든 분이 메뉴에서 ‘함께 체크할 분 부르기’를 눌러 비밀번호를 정하면 여기에 나옵니다.')]));
+  }, bar('함께 체크하기', true), el('div.scroll', null, list));
   Rooms.refresh();
 }
+
+/* ── 단추 하나로 출석: 가까이에서 출석 받는 방을 찾아 바로 출석 ── */
+const place = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }), no, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }) : no(Error('위치')));
+function say(title, note, ...more) { show(home, null, bar('출석', true), el('div.scroll', null, el('div.done', { ariaLive: 'polite' }, el('h1', null, title), note && el('p', null, note), ...more))); }
+async function press() {
+  if (!Rooms.name) return myName(press);
+  say('가까운 출석방을 찾고 있습니다', '위치를 물어보면 허용해 주세요.');
+  const mark = $('att').firstChild, here = () => mark.isConnected; // 기다리는 동안 다른 화면으로 갔으면 멈춤
+  const again = [btn('다시 찾기', '.b', press), btn('QR 찍기', '.b.w', scan)];
+  let p;
+  try { p = await place(); } catch (e) { if (here()) say('위치를 알 수 없습니다', e?.code === 1 ? '휴대폰 설정에서 위치를 허용해 주세요.\nQR을 찍어서 출석해도 됩니다.' : 'QR을 찍어서 출석해 주세요.', ...again); return; }
+  if (!here()) return;
+  if (p.acc > 500) return say('위치가 정확하지 않습니다', '설정에서 ‘정확한 위치’를 켜 주세요.\nQR을 찍어서 출석해도 됩니다.', ...again);
+  const j = await Rooms.ask({ do: 'near', ...p });
+  if (!here()) return;
+  if (!j?.ok) return say('연결하지 못했습니다', '인터넷 연결을 확인해 주세요.', ...again);
+  const l = j.rooms ?? [];
+  if (!l.length) return say('가까이에 열린 방이 없습니다', '출석 받는 분이 방에서\n‘출석 받기’를 눌렀는지 확인해 주세요.', ...again);
+  if (l.length === 1) return done([l[0].id, l[0].k], Rooms.name, l[0].name);
+  say('어느 방에 출석할까요?', '', ...l.map(o => btn(o.name, '.b', () => done([o.id, o.k], Rooms.name, o.name))));
+}
 function myName(then) {
-  prompt('내 이름', 'QR을 찍으면 이 이름으로 출석됩니다. 처음 한 번만 적으면 됩니다.', nameBox(Rooms.name), '저장', s => { Rooms.name = tidy(s); then ? then() : toast(Rooms.name + ' 님으로 저장했습니다.'); });
+  prompt('내 이름', '이 이름으로 출석됩니다. 처음 한 번만 적으면 됩니다.', nameBox(Rooms.name), '저장', s => { Rooms.name = tidy(s); then ? then() : toast(Rooms.name + ' 님으로 저장했습니다.'); });
 }
 function enter(id, name) {
   prompt(name, '만든 분이 정한 비밀번호를 넣어 주세요.', passBox(), '들어가기', async s => {
@@ -90,19 +119,18 @@ function enter(id, name) {
 
 /* ── 방 만들기 ── */
 function make() {
-  const n = el('input', { id: 'room-name', placeholder: '예: 1구역, 청년2부', maxLength: 40, autocomplete: 'off' }), m = el('textarea', { id: 'room-list', placeholder: '김은혜\n박성실\n이온유', spellcheck: false }), p = passBox();
+  const n = el('input', { id: 'room-name', placeholder: '예: 1구역, 청년2부', maxLength: 40, autocomplete: 'off' }), m = el('textarea', { id: 'room-list', placeholder: '김은혜\n박성실\n이온유', spellcheck: false }); 
   const go = e => {
     e.preventDefault();
-    const name = tidy(n.value, 40), w = p.value.trim();
+    const name = tidy(n.value, 40);
     if (!name) { toast('방 이름을 적어 주세요.'); n.focus(); return; }
-    if (w && short(w)) return;
     if (Rooms.mine().some(r => r.name === name)) return toast('같은 이름의 방이 이미 있습니다.');
-    openRoom(Rooms.create(name, namesOf(m.value), w));
+    openRoom(Rooms.create(name, namesOf(m.value)));
     navigator.storage?.persist?.().catch(() => {});
   };
   show(home, null, bar('출석방 만들기', true), el('div.scroll', null, el('form', { onsubmit: go },
-    el('label.f', null, '방 이름', n), el('label.f', null, '명단 (한 줄에 한 명)', m), el('label.f', null, '비밀번호', p),
-    el('p.s.gap', null, '비밀번호를 넣으면 인터넷으로 연동됩니다. 방 이름이 다른 분들께도 보이고, 비밀번호를 아는 분은 명단을 보며 함께 출석을 체크합니다. 비워 두면 이 폰에만 저장됩니다.'),
+    el('label.f', null, '방 이름', n), el('label.f', null, '명단 (한 줄에 한 명)', m),
+    el('p.s.gap', null, '명단과 출석 기록은 방을 만든 이 폰에서만 볼 수 있습니다.'),
     el('button.b.n.f', { type: 'submit' }, '방 만들기'))));
 }
 
@@ -123,7 +151,7 @@ function roomView(r) {
     grid.replaceChildren(...who.map(m => { const on = Rooms.here(r, day, m.id); return el(m.name.length > 5 ? 'button.long' : 'button', { type: 'button', ariaPressed: String(on), onclick: () => { Rooms.mark(r, day, m.id, !Rooms.here(r, day, m.id)); navigator.vibrate?.(20); } }, m.name, on && el('i.stamp', { ariaHidden: 'true' }, '출석')); }));
     grid.scrollTop = top;
   }, bar(r.name, true, '메뉴', () => roomMenu(r), el('div.r.day', null, prev, el('label', null, lab, pick), next), el('div.r.sum', null, n, st)),
-  el('div.tools.wide', null, el('form', { onsubmit: go }, box, el('button.b.n', { type: 'submit' }, '출석')), el('div.two', null, btn('QR 띄우기', '.b', () => qrView(r)), btn('출석부 보내기', '.b.w', () => exportMenu(r)))), none, grid);
+  el('div.tools.wide', null, el('form', { onsubmit: go }, box, el('button.b.n', { type: 'submit' }, '출석')), el('div.two', null, btn('출석 받기', '.b', () => takeView(r)), btn('출석부 보내기', '.b.w', () => exportMenu(r)))), none, grid);
   room = r; Rooms.sync(r);
   if (Rooms.locked(r)) enter(r.id, r.name);
 }
@@ -135,14 +163,19 @@ async function owner(r, set, done) {
   if (!j) return offline();
   if (j.ok) { if (j.token) { r.token = j.token; Rooms.save(r); } done(); } else if (j.code === 404) done(); else toast(j.error);
 }
-function link(r, then) { prompt('인터넷으로 연동하기', '비밀번호를 정하면 다른 분들도 이 방이 보이고, 비밀번호를 아는 분이 함께 출석을 체크합니다.', passBox(), '연동하기', s => { if (!short(s)) { Rooms.share(r, s); then?.(); } }); }
+/** 비밀번호를 정하면 다른 폰에서도 명단을 보며 함께 체크할 수 있음 */
+function invite(r) {
+  prompt(r.listed ? '비밀번호 바꾸기' : '함께 체크할 분 부르기', r.listed ? '바꾸면 다른 분들은 새 비밀번호를 다시 넣어야 합니다.' : '비밀번호를 정해 알려 주시면, 그분도 명단과 기록을 보며 함께 체크할 수 있습니다.', passBox(), '정하기', async pass => {
+    if (short(pass)) return;
+    Rooms.share(r); await Rooms.sync(r);
+    owner(r, { pass }, () => { r.listed = true; Rooms.touch(r); toast('비밀번호를 정했습니다. 다른 분은 ‘다른 분 방 함께 체크하기’에서 들어옵니다.'); });
+  });
+}
 function roomMenu(r) {
   const mine = !!r.owner, l = [['명단 고치기', () => rosterView(r)]];
-  if (!r.shared) l.push(['인터넷으로 연동하기', () => link(r)]);
   if (mine) l.push(['방 이름 바꾸기', () => prompt('방 이름 바꾸기', '', el('input', { id: 'room-name', value: r.name, maxLength: 40 }), '바꾸기', s => { const name = tidy(s, 40); owner(r, { name }, () => { r.name = name; r.err = ''; Rooms.touch(r); roomView(r); }); })]);
-  if (mine && r.shared) l.push(['비밀번호 바꾸기', () => prompt('비밀번호 바꾸기', '바꾸면 다른 분들은 새 비밀번호를 다시 넣어야 합니다.', passBox(), '바꾸기', pass => owner(r, { pass }, () => toast('비밀번호를 바꿨습니다.')))]);
-  l.push(['이 폰에서 방 빼기', () => sure('이 폰에서 방 빼기', r.shared && r.token && !r.gone ? '다른 폰의 방과 기록은 그대로 남습니다. 비밀번호를 넣으면 다시 들어올 수 있습니다.' + (mine ? ' 다만 이 폰에서 방 이름과 비밀번호를 바꾸거나 방을 없앨 수는 없게 됩니다.' : '') : '이 폰에만 있는 방이라 기록이 모두 지워집니다.', '빼기', () => { Rooms.drop(r); home(); })]);
-  if (mine && r.shared) l.push(['방 없애기', () => sure('방 없애기', `‘${r.name}’ 방과 출석 기록이 모두 지워지고 되돌릴 수 없습니다.`, '없애기', () => owner(r, { remove: true }, () => { Rooms.drop(r); home(); }))]);
+  if (mine) l.push([r.listed ? '비밀번호 바꾸기' : '함께 체크할 분 부르기', () => invite(r)], ['방 없애기', () => sure('방 없애기', `‘${r.name}’ 방과 출석 기록이 모두 지워지고 되돌릴 수 없습니다.`, '없애기', () => owner(r, { remove: true }, () => { Rooms.drop(r); home(); }))]);
+  else l.push(['이 폰에서 방 빼기', () => sure('이 폰에서 방 빼기', '다른 폰의 방과 기록은 그대로 남습니다. 비밀번호를 넣으면 다시 들어올 수 있습니다.', '빼기', () => { Rooms.drop(r); home(); })]);
   menu(r.name, l);
 }
 function rosterView(r) {
@@ -167,13 +200,18 @@ async function give(name, make) {
   d.addEventListener('close', () => setTimeout(() => URL.revokeObjectURL(url), 60000));
 }
 
-/* ── QR 띄우기 ── */
-async function qrView(r) {
-  if (!r.shared) return link(r, () => qrView(r));
-  const n = el('h1');
-  show(() => roomView(r), () => { n.textContent = `오늘 ${Rooms.count(r, today())}명 출석`; }, bar(r.name, true), el('div.scroll.qr', null, qrCanvas(Rooms.url(r)), n, el('p', null, '앱이나 폰 카메라로 이 QR을 찍으면 출석됩니다.'), btn('QR 그림 보내기', '.b.w', () => give(`${r.name} 출석 QR.png`, () => poster(r)))));
+/* ── 출석 받기: 가까이 있는 분은 단추로, 나머지는 QR 로 ── */
+async function takeView(r) {
+  Rooms.share(r);
+  const n = el('h1'), t = el('p', null, '가까이 있는 분들께 여는 중입니다.');
+  show(() => roomView(r), () => { n.textContent = `오늘 ${Rooms.count(r, today())}명 출석`; }, bar(r.name, true), el('div.scroll.qr', null, n, t, qrCanvas(Rooms.url(r)), el('p', null, '이 QR을 찍어도 출석됩니다.'), btn('QR 그림 보내기', '.b.w', () => give(`${r.name} 출석 QR.png`, () => poster(r))),
+    btn('그만 받기', '.b.n', async () => { roomView(r); await Rooms.ask({ do: 'close', id: r.id, token: r.token }); })));
   room = r;
-  try { awake = await navigator.wakeLock?.request('screen'); } catch {}
+  navigator.wakeLock?.request('screen').then(w => { if (t.isConnected) awake = w; else w.release(); }).catch(() => {});
+  let p = null, j = null;
+  try { p = await place(); if (p.acc > 500) p = null; } catch { /* QR 로만 받음 */ }
+  if (p) { for (let i = 0; i < 20 && !r.token && !r.err && t.isConnected; i++) { await Rooms.sync(r); if (!r.token) await new Promise(ok => setTimeout(ok, 500)); } if (r.token) j = await Rooms.ask({ do: 'open', id: r.id, token: r.token, ...p }); }
+  t.textContent = j?.ok ? '가까이 있는 분은 앱에서 ‘출석’만 누르면 됩니다. 한 시간 동안 열려 있습니다.' : p ? '인터넷이 되지 않아 가까운 폰에 열지 못했습니다. QR로 받아 주세요.' : '위치를 알 수 없어 QR로만 받습니다. 위치를 허용하면 단추로도 받을 수 있습니다.';
 }
 
 /* ── QR 찍기 ── */
@@ -209,12 +247,13 @@ async function scan() {
     look();
   } catch (e) { console.warn(e); if (v.isConnected) msg.textContent = '카메라를 켤 수 없습니다. 아래 ‘사진으로 찍기’를 누르거나, 설정에서 카메라를 허용해 주세요.'; }
 }
-async function done(q, name) {
-  const r = Rooms.all.get(q[0]), s = el('div.stamp', { ariaHidden: 'true' }, '출석'), w = el('p', null, r?.name ?? Rooms.open.find(o => o.id === q[0])?.name ?? ''), t = el('p', null, '출석을 보내는 중입니다.');
+async function done(q, name, where = '') {
+  const r = Rooms.all.get(q[0]), s = el('div.stamp', { ariaHidden: 'true' }, '출석'), w = el('p', null, r?.name ?? where), t = el('p', null, '출석을 보내는 중입니다.');
   show(home, null, el('div.scroll', null, el('div.done', { ariaLive: 'polite' }, s, el('h1', null, name + ' 님'), w, t,
-    btn('다른 분 이름으로 한 번 더', '.b.w', () => prompt('다른 분 출석', '휴대폰이 없는 분의 이름을 적어 주세요.', nameBox(), '출석', x => done(q, tidy(x)))), btn('출석방 보기', '.b', home))));
-  const j = await Rooms.checkIn(q, name);
+    btn('다른 분 이름으로 한 번 더', '.b.w', () => prompt('다른 분 출석', '휴대폰이 없는 분의 이름을 적어 주세요.', nameBox(), '출석', x => done(q, tidy(x), where))), btn('확인', '.b', home))));
+  const j = await Rooms.checkIn(q, name, !!where);
   if (!t.isConnected) return;
+  if (!j && where) { s.remove(); t.textContent = '보내지 못했습니다.\n인터넷을 확인하고 다시 눌러 주세요.'; return; }
   if (!j) { t.textContent = Rooms.closed ? '이 방은 아직 인터넷 연동 전입니다.\n폰에 저장해 두고, 연동되면 보냅니다.' : '출석을 폰에 저장했습니다.\n앱을 다시 열 때 인터넷이 되면 보냅니다.'; return; }
   if (!j.ok) { s.remove(); t.textContent = j.error; return; }
   w.textContent = j.room; t.textContent = dayLabel(j.date) + (j.already ? ' 이미 출석하셨습니다.' : ' 출석했습니다.');

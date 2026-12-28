@@ -48,8 +48,9 @@ const Rooms = {
   locked(r) { return r.shared && !r.token && !r.pass; },
 
   /* 고치기 */
-  create(name, names, pass) {
-    const r = { id: code(10), qr: code(12), owner: code(24), name, pass, token: '', shared: !!pass, gone: false, err: '', since: 0, m: {}, marks: {}, dm: new Set(), dk: new Set() };
+  /** 방을 만들면 바로 연동됨. 비밀번호는 아무도 모르는 값이라, 정해 주기 전에는 만든 폰만 볼 수 있음 */
+  create(name, names) {
+    const r = { id: code(10), qr: code(12), owner: code(24), name, pass: code(16), listed: false, token: '', shared: true, gone: false, err: '', since: 0, m: {}, marks: {}, dm: new Set(), dk: new Set() };
     this.all.set(r.id, r);
     this.roster(r, names);
     return r;
@@ -84,7 +85,7 @@ const Rooms = {
     names.forEach((n, i) => { const x = this.find(r, n) ?? this.add(r, n); if (x.sort !== i + 1 || x.name !== n) put(x, { sort: i + 1, name: n }); });
     this.touch(r);
   },
-  share(r, pass) { Object.assign(r, { pass, shared: true, err: '', token: '' }); this.touch(r); },
+  share(r) { if (!r.shared) { Object.assign(r, { pass: code(16), listed: false, shared: true, err: '', token: '' }); this.touch(r); } },
   drop(r) { clearTimeout(r.wait); this.all.delete(r.id); disk.del('room.' + r.id); this.changed(); },
 
   /* 인터넷. 연결이 안 되면 null */
@@ -111,7 +112,7 @@ const Rooms = {
     if (j?.ok) {
       const r = this.all.get(id) ?? { id, owner: '', since: 0, m: {}, marks: {}, dm: new Set(), dk: new Set() };
       this.all.set(id, r);
-      Object.assign(r, { name: j.name ?? name, token: j.token, qr: j.qr, shared: true, gone: false, pass: '', err: '' });
+      Object.assign(r, { name: j.name ?? name, token: j.token, qr: j.qr, shared: true, listed: true, gone: false, pass: '', err: '' });
       this.touch(r);
       await this.sync(r);
     }
@@ -124,7 +125,7 @@ const Rooms = {
     const sm = [], sk = [];
     try {
       if (!r.token) {
-        made = await this.ask({ do: 'create', id: r.id, name: r.name, pass: r.pass, qr: r.qr, owner: r.owner });
+        made = await this.ask({ do: 'create', id: r.id, name: r.name, pass: r.pass, qr: r.qr, owner: r.owner, listed: !!r.listed });
         if (made?.ok) { r.token = made.token; r.pass = ''; r.err = ''; for (const id in r.m) r.dm.add(id); }
         else if (made && made.code < 500) { Object.assign(r, { shared: false, pass: '', err: made.error }); return; }
       }
@@ -160,9 +161,10 @@ const Rooms = {
       return u.origin + u.pathname === QR && /^[A-Z0-9]{8,16}$/.test(r) && /^[A-Z0-9]{8,40}$/.test(k) ? [r, k] : null;
     } catch { return null; }
   },
-  async checkIn([id, k], name) {
+  async checkIn([id, k], name, live) {
     const r = this.all.get(id), here = () => ({ ok: true, already: this.write(r, today(), name), room: r.name, date: today() });
     const body = { do: 'check', id, k, name, at: Date.now() };
+    if (live) { const j = await this.ask(body); if (r) this.sync(r); return j; } // 단추로 하는 출석은 그 자리에서만
     if (r && !r.gone && r.qr === k) { // 이 폰에 있는 방이면 인터넷이 없어도 바로 표시하고 뒤에서 연동
       if (this.find(r, name) || r.offline || !r.shared) return here();
       const j = await this.ask(body);
@@ -174,6 +176,7 @@ const Rooms = {
     const j = await this.ask(body);
     if (!j || j.code >= 500) { setTimeout(() => this.flush(), 20000); return null; }
     disk.set('queue', disk.get('queue', []).filter(x => x.at !== body.at || x.name !== body.name));
+    if (r) this.sync(r);
     return j;
   },
   /** 밀린 QR 출석 보내기 (방금 찍어서 보내는 중인 것은 건너뜀) */
